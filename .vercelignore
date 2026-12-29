@@ -1,0 +1,15 @@
+backend/
+tests/
+private/
+secrets/
+**/*.env*
+**/.env*
+**/*.key
+**/*.pem
+**/*.p12
+**/*.sqlite*
+**/*.db
+**/*credentials*.json
+**/*service*account*.json
+.venv/
+.git/

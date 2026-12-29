@@ -1,0 +1,10 @@
+fastapi>=0.121,<1
+uvicorn[standard]>=0.38,<1
+pillow>=12,<13
+httpx>=0.28,<1
+python-multipart>=0.0.22
+python-dotenv>=1.2
+pydantic>=2.12,<3
+psycopg[binary,pool]>=3.2,<4
+cachetools>=6
+pytest>=8
