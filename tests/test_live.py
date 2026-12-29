@@ -5,11 +5,9 @@ from pathlib import Path
 
 import httpx
 import pytest
-from dotenv import load_dotenv
-from backend import engine, providers
 from backend.main import compress
-
-load_dotenv()
+from backend import engine, providers
+from backend.limits import ProviderTransport
 
 
 @pytest.mark.skipif(os.getenv("LIVE_USDA") != "1", reason="Live USDA disabled")
@@ -33,10 +31,10 @@ def test_live_usda():
 def test_live_vision():
     async def run():
         photo = compress(Path("public/meal.png").read_bytes(), "image/png")
-        async with httpx.AsyncClient(timeout=60) as client:
+        async with httpx.AsyncClient(timeout=60, trust_env=False,transport=ProviderTransport(trust_env=False)) as client:
             rows = await providers.analyze(providers.Vision(client),photo,False,None)
             assert len(rows) >= 2
-            print([(r.name,r.source) for r in rows])
+            print("Recognized food count",len(rows))
             assert any(r.reference.get("calories") for r in rows)
     asyncio.run(run())
 

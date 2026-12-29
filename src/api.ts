@@ -31,13 +31,18 @@ export async function api<T = Meal>(
 ): Promise<T> {
   const token = (localStorage.nutriKey ||= crypto.randomUUID());
   const form = body instanceof FormData;
+  const accessNeeded =
+    path === "scan-access" || path === "analyze" || method === "PATCH";
   const res = await fetch(
     (import.meta.env.VITE_API_URL || "") + "/api/" + path,
     {
       method,
+      redirect: "error",
       headers: {
         Authorization: "Bearer " + token,
-        ...(scanAccess && !import.meta.env.VITE_API_URL ? { "X-Nutriscan-Access": scanAccess } : {}),
+        ...(accessNeeded && scanAccess && !import.meta.env.VITE_API_URL
+          ? { "X-Nutriscan-Access": scanAccess }
+          : {}),
         ...(form ? {} : { "Content-Type": "application/json" }),
       },
       body: form ? body : JSON.stringify(body),

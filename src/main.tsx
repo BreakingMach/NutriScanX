@@ -3,9 +3,9 @@ import { createRoot } from "react-dom/client";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
   ScanLine,
+  Menu,
+  ArrowUp,
   Camera,
-  Pause,
-  Play,
   Upload as UploadIcon,
   ScanBarcode,
   History,
@@ -47,6 +47,7 @@ import "./style.css";
 import "./widgets.css";
 import "@fontsource-variable/fraunces/full.css";
 import "./picnic.css";
+import "./interface.css";
 
 function Modal({
   heading,
@@ -155,14 +156,22 @@ function Details({ item: i }: { item: Food }) {
   );
 }
 function App() {
+  const [menu, setMenu] = useState(false);
+  const [foods, setFoods] = useState<string[]>([]);
+  const [message, notify] = useState("");
+  useEffect(() => {
+    if (!message) return;
+    const timer = setTimeout(() => notify(""), 3400);
+    return () => clearTimeout(timer);
+  }, [message]);
   const [mode, chooseMode] = useState<"label" | "meal">("meal");
   const camera = useRef<HTMLInputElement>(null);
   const [protectedScans, protect] = useState(false);
   const [unlocked, unlock] = useState(false);
   const [scanConfigured, scanConfig] = useState(true);
   const pendingScan = useRef(false);
-  const [paused, pause] = useState(() => localStorage.pauseMotion === "true");
   const start = (kind: "meal" | "label", file?: File) => {
+    setMenu(false);
     drop(file);
     chooseMode(kind);
     if (protectedScans && !unlocked) {
@@ -190,8 +199,50 @@ function App() {
   };
   useEffect(load, []);
   useEffect(() => {
+    document.title =
+      (history
+        ? "Meal history"
+        : meal && !meal.sample
+          ? "Meal analysis"
+          : "Meal scanner & nutrition estimates") + " | NutriScanX";
+    const description = document.querySelector('meta[name="description"]');
+    description?.setAttribute(
+      "content",
+      history
+        ? "Revisit saved meals, inspect nutrition estimates and manage your NutriScanX history."
+        : "Scan a meal or label, check ingredients and adjust portions for estimated calories, macros and micronutrients.",
+    );
+  }, [history, meal]);
+  function home() {
+    close();
+    setMenu(false);
+    list(undefined);
+    window.scrollTo({ top: 0 });
+  }
+  function openHistory() {
+    setMenu(false);
+    run(async () => {
+      list(await api<Meal[]>("history"));
+      window.scrollTo({ top: 0 });
+    });
+  }
+  function lockAction() {
+    setMenu(false);
+    if (unlocked) {
+      setScanAccess("");
+      unlock(false);
+      notify("Scans locked.");
+    } else {
+      pendingScan.current = false;
+      open("access");
+    }
+  }
+  useEffect(() => {
     api<{ protected_scans: boolean; scan_configured: boolean }>("config")
-      .then((c) => { protect(c.protected_scans); scanConfig(c.scan_configured); })
+      .then((c) => {
+        protect(c.protected_scans);
+        scanConfig(c.scan_configured);
+      })
       .catch(() => {});
   }, []);
   useEffect(() => {
@@ -209,16 +260,25 @@ function App() {
     fail("");
   }
   function food(j: number) {
+    if (!foods.length)
+      api<string[]>("foods")
+        .then(setFoods)
+        .catch(() => fail("Food suggestions could not load. Try again."));
     edit(j);
     open("food");
   }
   async function run(action: () => Promise<void>) {
     wait(true);
+    notify("");
     fail("");
     try {
       await action();
     } catch (e) {
-      fail((e as Error).message);
+      fail(
+        e instanceof TypeError
+          ? "Connection lost. Check your network and try again."
+          : (e as Error).message,
+      );
     } finally {
       wait(false);
     }
@@ -227,6 +287,7 @@ function App() {
     return run(async () => {
       set(await api("meals/" + meal!.id, "PATCH", { index, ...changes }));
       close();
+      notify("Meal saved. Nutrition estimates updated.");
     });
   }
   async function analyze(file: File, mode: string) {
@@ -239,21 +300,30 @@ function App() {
     list(undefined);
     show(false);
     close();
+    notify("Analysis saved to your history.");
+    window.scrollTo({ top: 0 });
   }
   const i = meal?.items[index];
   const src = meal?.sample ? "/picnic.png" : photo;
   const landing = meal?.sample && !history;
   const warning = error && (
     <div role="alert" className="warning">
-      {error} {!meal && <button onClick={load}>Retry</button>}
+      {error}{" "}
+      {!meal ? (
+        <button onClick={load}>Retry</button>
+      ) : (
+        <button aria-label="Dismiss error" onClick={() => fail("")}>
+          Dismiss
+        </button>
+      )}
     </div>
   );
   return (
     <>
-      <div className={landing ? "picnic" : ""} data-paused={paused}>
+      <div id="top" className={landing ? "picnic" : ""}>
         <header>
-          <nav>
-            <a href="/" className="brand">
+          <nav aria-label="Main">
+            <a href="/" className="brand" aria-label="NutriScanX home">
               <span>
                 <ScanLine />
                 <Leaf />
@@ -261,29 +331,20 @@ function App() {
               NutriScanX
             </a>
             <div className="links">
-              <button
-                className={!history ? "active" : ""}
-                onClick={() => list(undefined)}
-              >
+              <button className={!history ? "active" : ""} onClick={home}>
                 <LayoutDashboard />
                 Dashboard
               </button>
-              <button
-                className={history ? "active" : ""}
-                onClick={() =>
-                  run(async () => list(await api<Meal[]>("history")))
-                }
-              >
+              <button className={history ? "active" : ""} onClick={openHistory}>
                 <History />
                 History
               </button>
             </div>
             <div className="actions">
               {protectedScans && (
-                <Button variant="outline" onClick={() => {
-                  if (unlocked) { setScanAccess(""); unlock(false); }
-                  else { pendingScan.current = false; open("access"); }
-                }}>{unlocked ? "Lock scans" : "Unlock scans"}</Button>
+                <Button variant="outline" onClick={lockAction}>
+                  {unlocked ? "Lock scans" : "Unlock scans"}
+                </Button>
               )}
               <button
                 aria-label="Toggle dark mode"
@@ -302,9 +363,56 @@ function App() {
                   New scan
                 </Button>
               )}
+              <button
+                className="mobileMenu"
+                aria-label="Open navigation"
+                aria-expanded={menu}
+                aria-haspopup="dialog"
+                onClick={() => setMenu(true)}
+              >
+                <Menu />
+              </button>
             </div>
           </nav>
         </header>
+        {menu && (
+          <Modal heading="Menu" close={() => setMenu(false)}>
+            <div className="menuItems">
+              <button onClick={home}>
+                <LayoutDashboard />
+                Dashboard
+              </button>
+              <button onClick={openHistory}>
+                <History />
+                Meal history
+              </button>
+              <button onClick={() => start("meal")}>
+                <ImagePlus />
+                New scan
+              </button>
+              <button onClick={() => start("label")}>
+                <ScanBarcode />
+                Scan nutrition label
+              </button>
+              {meal && !history && (
+                <button
+                  onClick={() => {
+                    setMenu(false);
+                    open("export");
+                  }}
+                >
+                  <Download />
+                  Export report
+                </button>
+              )}
+              {protectedScans && (
+                <button onClick={lockAction}>
+                  {unlocked ? "Lock scans" : "Unlock scans"}
+                </button>
+              )}
+            </div>
+          </Modal>
+        )}
         <main aria-busy={busy}>
           {!modal && warning}
           {history ? (
@@ -314,7 +422,16 @@ function App() {
                 Recent analyses on this browser. Photos are discarded after
                 analysis.
               </p>
-              {!history.length && <p>No saved meals yet.</p>}
+              {!history.length && (
+                <section className="panel empty">
+                  <Salad />
+                  <h2>No saved meals yet</h2>
+                  <p>
+                    Scan a meal or edit the sample to save your first analysis.
+                  </p>
+                  <Button onClick={() => start("meal")}>Scan a meal</Button>
+                </section>
+              )}
               {history.map((m) => (
                 <section className="panel between mb-3" key={m.id}>
                   <button
@@ -323,6 +440,7 @@ function App() {
                       set(m);
                       preview("");
                       list(undefined);
+                      window.scrollTo({ top: 0 });
                     }}
                   >
                     <b>
@@ -342,6 +460,7 @@ function App() {
                           await api("meals/" + m.id, "DELETE");
                           list(history.filter((h) => h !== m));
                           if (m.id === meal?.id) load();
+                          notify("Meal deleted.");
                         });
                     }}
                   >
@@ -359,10 +478,7 @@ function App() {
                     <span>What’s on your plate?</span>
                     <Rays />
                   </h1>
-                  <p>
-                    Snap a photo to estimate calories, macros and nutrients.
-                    {protectedScans && !unlocked && " Explore the free sample; unlock real scans with an access code."}
-                  </p>
+                  <p>Snap a photo. Get your nutrition estimate.</p>
                 </div>
               ) : (
                 <div className="between intro">
@@ -406,28 +522,18 @@ function App() {
                           alt={meal.items.map((f) => f.name).join(", ")}
                         />
                       </picture>
-                      <button
-                        className="expand"
-                        aria-label="Enlarge meal photo"
-                        onClick={() => open("photo")}
-                      >
-                        <Expand />
-                      </button>
+                      {!meal.sample && (
+                        <button
+                          className="expand"
+                          aria-label="Enlarge meal photo"
+                          onClick={() => open("photo")}
+                        >
+                          <Expand />
+                        </button>
+                      )}
                       {meal.sample && (
                         <>
                           <span className="sample">Sample meal</span>
-                          <button
-                            className="motion"
-                            aria-label={
-                              paused ? "Play background" : "Pause background"
-                            }
-                            onClick={() => {
-                              localStorage.pauseMotion = String(!paused);
-                              pause(!paused);
-                            }}
-                          >
-                            {paused ? <Play /> : <Pause />}
-                          </button>
                           <input
                             hidden
                             ref={camera}
@@ -467,7 +573,7 @@ function App() {
                     </button>
                   )}
                 </section>
-                <section className="panel summary">
+                <section className="panel summary" id="nutrition">
                   <div className="between">
                     <h2>Nutrition summary</h2>
                     <button
@@ -529,9 +635,12 @@ function App() {
                           }}
                           onBlur={(e) => {
                             const t = e.target;
-                            if (!t.value || !t.validity.valid)
+                            if (!t.value || !t.validity.valid) {
+                              fail(
+                                "Enter a serving between 0.1 and 10,000 grams.",
+                              );
                               t.value = String(f.grams);
-                            else if (+t.value !== f.grams) {
+                            } else if (+t.value !== f.grams) {
                               const grams = +t.value;
                               t.value = String(f.grams);
                               patch(j, { grams });
@@ -620,6 +729,26 @@ function App() {
             !error && <p role="status">Loading meal…</p>
           )}
         </main>
+        <footer>
+          <a href="/" className="footerLogo">
+            NutriScanX
+          </a>
+          {meal && !history && (
+            <button onClick={() => open("estimate")}>
+              <Info />
+              How estimates work
+            </button>
+          )}
+          <a href="#top">
+            Back to top <ArrowUp />
+          </a>
+        </footer>
+        {message && !busy && (
+          <div className="confirmation" role="status">
+            <Check />
+            {message}
+          </div>
+        )}
         {busy && (
           <div className="progress" role="status">
             Updating…
@@ -654,21 +783,46 @@ function App() {
           {warning}
           {modal === "photo" && <img src={src} alt="Meal preview" />}
           {modal === "access" && (
-            <form onSubmit={(event) => {
-              event.preventDefault();
-              const data = new FormData(event.currentTarget);
-              const code = String(data.get("code") || "");
-              run(async () => {
-                setScanAccess(code);
-                try { await api("scan-access"); }
-                catch (error) { setScanAccess(""); unlock(false); throw error; }
-                unlock(true);
-                close();
-                if (pendingScan.current) { pendingScan.current = false; show(true); }
-              });
-            }}>
-              <p>{scanConfigured ? "The sample meal is free to explore. A private access code is required to use the hosted Gemini API." : "The owner has not configured real scans yet. The sample meal is still available."}</p>
-              <label>Scan access code<input name="code" type="password" autoComplete="off" required maxLength={256} disabled={!scanConfigured} /></label>
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                const data = new FormData(event.currentTarget);
+                const code = String(data.get("code") || "");
+                run(async () => {
+                  setScanAccess(code);
+                  try {
+                    await api("scan-access");
+                  } catch (error) {
+                    setScanAccess("");
+                    unlock(false);
+                    throw error;
+                  }
+                  unlock(true);
+                  notify("Scans unlocked.");
+                  close();
+                  if (pendingScan.current) {
+                    pendingScan.current = false;
+                    show(true);
+                  }
+                });
+              }}
+            >
+              <p>
+                {scanConfigured
+                  ? "Use your private scan code to analyze a photo. Never enter a provider API key."
+                  : "Photo scans are unavailable. You can still explore the sample meal."}
+              </p>
+              <label>
+                Scan access code
+                <input
+                  name="code"
+                  type="password"
+                  autoComplete="off"
+                  required
+                  maxLength={256}
+                  disabled={!scanConfigured}
+                />
+              </label>
               <Button disabled={busy || !scanConfigured}>Unlock</Button>
             </form>
           )}
@@ -688,6 +842,7 @@ function App() {
                 onClick={() => {
                   download(meal);
                   close();
+                  notify("CSV download started.");
                 }}
               >
                 <Table2 />
@@ -721,6 +876,10 @@ function App() {
                 e.preventDefault();
                 const d = new FormData(e.currentTarget);
                 const name = String(d.get("name")).trim();
+                if (!name) {
+                  fail("Enter a food name.");
+                  return;
+                }
                 if (name)
                   patch(index, {
                     name,
@@ -733,10 +892,17 @@ function App() {
                 Food name
                 <input
                   name="name"
+                  list="food-choices"
+                  pattern=".*\S.*"
                   required
                   maxLength={120}
                   defaultValue={i?.name}
                 />
+                <datalist id="food-choices">
+                  {foods.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
               </label>
               <label>
                 Serving size (g)
@@ -781,4 +947,6 @@ function App() {
     </>
   );
 }
-createRoot(document.getElementById("root")!).render(<App />);
+if (!["/", "/index.html"].includes(location.pathname))
+  location.replace("/404.html");
+else createRoot(document.getElementById("root")!).render(<App />);

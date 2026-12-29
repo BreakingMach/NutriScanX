@@ -1,4 +1,6 @@
 import asyncio
+from hashlib import sha256
+from cachetools import TTLCache
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -31,6 +33,8 @@ TYPES = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
 async def lifespan(app):
     app.state.store = await run_in_threadpool(Store)
     app.state.limits = Limits()
+    # Short-lived, owner-scoped result cache. Never store image bytes.
+    app.state.recent = TTLCache(maxsize=64, ttl=120)
     app.state.inferences = asyncio.Semaphore(int(os.getenv("AI_CONCURRENCY", "4")))
     app.state.decoders = asyncio.Semaphore(2)
     try:
@@ -110,6 +114,10 @@ def compress(data, mime):
 async def infer(request, owner, image=None, label=False, name=None):
     require_scan_access(request)
     state = request.app.state
+    key = (owner, label, sha256(image).digest()) if image else None
+    if key is not None and key in state.recent:
+        state.limits.count("cache_hits")
+        return [item.model_copy(deep=True) for item in state.recent[key]]
     if state.inferences.locked():
         state.limits.count("busy")
         raise HTTPException(429, "Analysis is busy. Please retry shortly.")
@@ -126,6 +134,8 @@ async def infer(request, owner, image=None, label=False, name=None):
                 providers.analyze(state.ai, image, label, name, retry_admission=admit_retry), 80
             )
             state.limits.count("completed")
+            if key is not None:
+                state.recent[key] = [item.model_copy(deep=True) for item in result]
             return result
     except (asyncio.TimeoutError, httpx.TimeoutException):
         raise HTTPException(504, "Analysis timed out. Please retry.")
@@ -152,6 +162,11 @@ async def check_scan_access(request: Request, owner: str = Depends(authenticated
 @app.get("/api/sample")
 async def sample(owner: str = Depends(authenticated)):
     return Meal.new(example(), sample=True).public()
+
+
+@app.get("/api/foods")
+async def food_options(owner: str = Depends(authenticated)):
+    return sorted(name.capitalize() for name in providers.MANUAL)
 
 
 @app.post("/api/analyze")

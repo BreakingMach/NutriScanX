@@ -190,23 +190,6 @@
     background: linear-gradient(transparent, #27140055);
     z-index: -1;
   }
-  .picnic[data-paused="true"]::after,
-  .picnic[data-paused="true"] .photo img {
-    animation-play-state: paused;
-  }
-  .photo .motion,
-  .picnic .expand {
-    top: 20px;
-    right: 20px;
-    width: 40px;
-    height: 40px;
-    display: grid;
-    place-items: center;
-    border-radius: 50%;
-  }
-  .photo .motion {
-    right: 69px;
-  }
   .picnic .sample {
     top: 22px;
     left: 22px;
@@ -235,7 +218,6 @@
     border-radius: 100px;
     background: #fff;
     color: #1c1a11;
-    transition: transform 0.2s;
   }
   .heroActions button:hover {
     transform: translateY(-3px);
@@ -356,16 +338,6 @@
       top: 12px;
       font-size: 12px;
     }
-    .photo .motion,
-    .picnic .expand {
-      top: 12px;
-      right: 12px;
-      width: 36px;
-      height: 36px;
-    }
-    .photo .motion {
-      right: 55px;
-    }
     .heroActions {
       bottom: 16px;
       gap: 7px;
@@ -390,9 +362,6 @@
     .picnic::after,
     .picnic .photo img {
       animation: none;
-    }
-    .photo .motion {
-      display: none;
     }
     .heroActions button:hover {
       transform: none;
