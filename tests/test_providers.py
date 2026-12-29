@@ -40,11 +40,11 @@ def config(monkeypatch):
     engine.cache.clear()
 
 
-def run(handler, label=False):
+def run(handler, label=False, retry_admission=None):
     async def once():
         async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
             return await providers.analyze(
-                providers.Vision(client), b"jpeg", label, None
+                providers.Vision(client), b"jpeg", label, None, retry_admission=retry_admission
             )
 
     return asyncio.run(once())
@@ -214,3 +214,87 @@ def test_gemini_provider_error_is_sanitized(monkeypatch):
         run(lambda _: httpx.Response(400, json={"error": {"message": "test-only-sentinel"}}))
     assert error.value.status_code == 502
     assert "test-only-sentinel" not in error.value.detail
+
+
+def gemini_response(data):
+    return httpx.Response(200, json={
+        "candidates": [{"content": {"parts": [{"text": json.dumps(data)}]}}]
+    })
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504])
+def test_gemini_retries_transient_once_and_succeeds(monkeypatch, status):
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setattr(providers.random, "uniform", lambda *_: 0)
+    calls, admissions = [], []
+    label = {"basis_grams": 25, "printed": nutrients(calories=50, protein=2)}
+
+    def handler(request):
+        assert request.url.host == "generativelanguage.googleapis.com"
+        assert request.headers["x-goog-api-key"] == "dummy"
+        calls.append(json.loads(request.content))
+        return httpx.Response(status) if len(calls) == 1 else gemini_response(scene(label=label))
+
+    meal = engine.summary(run(handler, label=True, retry_admission=lambda: admissions.append(1)))
+    assert meal["values"]["protein"] == 4
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert admissions == [1]
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 422, 429])
+def test_gemini_never_retries_request_errors(monkeypatch, status):
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.host)
+        return httpx.Response(status, json={"error": {"message": "test-only-sentinel"}})
+
+    with pytest.raises(HTTPException) as error:
+        run(handler, retry_admission=lambda: pytest.fail("must not retry"))
+    assert error.value.status_code == (429 if status == 429 else 502)
+    assert "test-only-sentinel" not in error.value.detail
+    assert calls == ["generativelanguage.googleapis.com"]
+
+
+def test_gemini_retry_at_most_once_and_sanitizes_failure(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setattr(providers.random, "uniform", lambda *_: 0)
+    calls, admissions = [], []
+
+    def handler(request):
+        calls.append(request.url.host)
+        return httpx.Response(503, json={"error": {"message": "test-only-sentinel"}})
+
+    with pytest.raises(HTTPException) as error:
+        run(handler, retry_admission=lambda: admissions.append(1))
+    assert error.value.status_code == 502
+    assert "test-only-sentinel" not in error.value.detail
+    assert len(calls) == 2 and admissions == [1]
+
+
+@pytest.mark.parametrize("retry_after", ["30", "120", "not-a-delay"])
+def test_gemini_leaves_long_retry_after_to_user(monkeypatch, retry_after):
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    with pytest.raises(HTTPException) as error:
+        run(lambda _: httpx.Response(503, headers={"Retry-After": retry_after}),
+            retry_admission=lambda: pytest.fail("must not retry"))
+    assert error.value.status_code == 502
+
+
+def test_gemini_does_not_retry_invalid_success(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    with pytest.raises(HTTPException) as error:
+        run(lambda _: gemini_response({"unrelated": "invalid schema"}),
+            retry_admission=lambda: pytest.fail("must not retry"))
+    assert error.value.status_code == 502
+
+
+def test_gemini_does_not_retry_timeout(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+
+    def handler(request):
+        raise httpx.ReadTimeout("test-only-sentinel", request=request)
+
+    with pytest.raises(httpx.ReadTimeout):
+        run(handler, retry_admission=lambda: pytest.fail("must not retry"))

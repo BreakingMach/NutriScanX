@@ -113,10 +113,18 @@ async def infer(request, owner, image=None, label=False, name=None):
     if state.inferences.locked():
         state.limits.count("busy")
         raise HTTPException(429, "Analysis is busy. Please retry shortly.")
-    state.limits.check(client_ip(request), owner, ai=True)
+    ip = client_ip(request)
+    state.limits.check(ip, owner, ai=True)
+
+    def admit_retry():
+        state.limits.check(ip, owner, ai=True)
+        state.limits.count("provider_retries")
+
     try:
         async with state.inferences:
-            result = await asyncio.wait_for(providers.analyze(state.ai, image, label, name), 80)
+            result = await asyncio.wait_for(
+                providers.analyze(state.ai, image, label, name, retry_admission=admit_retry), 80
+            )
             state.limits.count("completed")
             return result
     except (asyncio.TimeoutError, httpx.TimeoutException):

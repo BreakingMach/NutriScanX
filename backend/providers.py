@@ -1,4 +1,4 @@
-import os, base64, re, asyncio, json, logging
+import os, base64, re, asyncio, json, logging, random
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, create_model, Field
 from fastapi import HTTPException
@@ -194,6 +194,22 @@ def require_provider_success(response, provider):
     raise HTTPException(429 if status == 429 else 502, detail)
 
 
+# Retry only explicit upstream server errors, never a request that timed out
+# or a response rejected by parsing/validation. The caller must authorize and
+# charge the single retry against the same inference budget.
+def gemini_retry_delay(response):
+    if response.status_code not in {500, 502, 503, 504}:
+        return None
+    retry_after = response.headers.get("Retry-After")
+    if retry_after is not None:
+        # A long, malformed, or date-form wait is left to the user to retry
+        # later rather than risking the server's overall analysis deadline.
+        if not re.fullmatch(r"[0-9]{1,3}", retry_after) or int(retry_after) > 2:
+            return None
+        return int(retry_after) + random.uniform(0.1, 0.3)
+    return random.uniform(0.7, 1.2)
+
+
 class Vision:
     def __init__(self, client):
         self.client = client
@@ -203,7 +219,7 @@ class Vision:
         self.google = self.provider == "gemini"
         self.key = os.getenv("GEMINI_API_KEY" if self.google else "OPENAI_API_KEY")
 
-    async def ask(self, label, image):
+    async def ask(self, label, image, retry_admission=None):
         if not image or type(label) is not bool:
             raise HTTPException(422, "A food photo is required.")
         if not self.key:
@@ -212,13 +228,13 @@ class Vision:
                 "Add the vision provider API key on the server to analyze new foods.",
             )
         try:
-            return await self._request(image_prompt(label), Scene, image)
+            return await self._request(image_prompt(label), Scene, image, retry_admission)
         except (KeyError, IndexError, ValueError, TypeError, AttributeError) as exc:
             raise HTTPException(
                 502, "The model returned incomplete data. Try a clearer photo."
             ) from exc
 
-    async def _request(self, prompt, model, image):
+    async def _request(self, prompt, model, image, retry_admission=None):
         schema = model.model_json_schema()
         data = base64.b64encode(image).decode()
         name = (
@@ -232,20 +248,33 @@ class Vision:
             parts = [{"text": prompt + "\nReturn an object matching this complete validation schema. Include every required key; use null for unknown numeric values.\n" + json.dumps(schema, separators=(",", ":"))}]
             if data:
                 parts.append({"inlineData": {"mimeType": "image/jpeg", "data": data}})
-            res = await self.client.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent",
-                headers={"x-goog-api-key": self.key},
-                follow_redirects=False,
-                json={
-                    "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-                    "contents": [{"parts": parts}],
-                    "generationConfig": {
-                        "maxOutputTokens": 8192,
-                        "responseMimeType": "application/json",
-                        "responseJsonSchema": gemini_transport_schema() if model is Scene else {"type": "object"},
-                    },
+            payload = {
+                "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+                "contents": [{"parts": parts}],
+                "generationConfig": {
+                    "maxOutputTokens": 8192,
+                    "responseMimeType": "application/json",
+                    "responseJsonSchema": gemini_transport_schema() if model is Scene else {"type": "object"},
                 },
-            )
+            }
+
+            async def send():
+                return await self.client.post(
+                    f"https://generativelanguage.googleapis.com/v1beta/models/{name}:generateContent",
+                    headers={"x-goog-api-key": self.key},
+                    follow_redirects=False,
+                    json=payload,
+                )
+
+            res = await send()
+            delay = gemini_retry_delay(res)
+            if retry_admission is not None and delay is not None:
+                await asyncio.sleep(delay)
+                retry_admission()
+                logging.getLogger("uvicorn.error").warning(
+                    "Gemini inference HTTP %s; retrying once", res.status_code
+                )
+                res = await send()
             require_provider_success(res, "Gemini")
             raw = res.json()["candidates"][0]["content"]["parts"][-1]["text"]
         else:
@@ -340,12 +369,12 @@ def image_prompt(label):
     return prompt
 
 
-async def analyze(ai, image, label, name):
+async def analyze(ai, image, label, name, retry_admission=None):
     if name is not None:
         if image is not None or label:
             raise HTTPException(422, "Invalid food selection.")
         return await manual(ai, name)
-    scene = await ai.ask(label, image)
+    scene = await ai.ask(label, image, retry_admission)
     if scene.status != "food" or not scene.foods:
         raise HTTPException(
             422,
