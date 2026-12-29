@@ -17,7 +17,7 @@ SETTINGS = {
     "OPENAI_MODEL", "AI_PROVIDER", "DATABASE_URL", "SQLITE_PATH", "IFCT_FILE",
     "FRONTEND_ORIGIN", "AI_PER_MINUTE", "AI_PER_DAY", "AI_GLOBAL_DAILY",
     "AI_CONCURRENCY", "NUTRILENS_GATEWAY_SECRET", "NUTRILENS_ENV",
-    "NUTRISCAN_HOSTED_DEMO", "NUTRISCAN_SCAN_CODE",
+    "NUTRISCAN_HOSTED_DEMO", "NUTRISCAN_SCAN_CODE", "NUTRISCAN_ALLOW_SHORT_CODE",
 }
 
 
@@ -32,7 +32,8 @@ def hosted_demo():
 def scan_configured():
     provider = os.getenv("AI_PROVIDER", "gemini")
     key_name = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY"}.get(provider)
-    return (len(os.getenv("NUTRISCAN_SCAN_CODE", "")) >= 32 and bool(key_name and os.getenv(key_name)))
+    minimum = 6 if os.getenv("NUTRISCAN_ALLOW_SHORT_CODE") == "1" else 32
+    return (minimum <= len(os.getenv("NUTRISCAN_SCAN_CODE", "")) <= 256 and bool(key_name and os.getenv(key_name)))
 
 
 def require_scan_access(request: Request):

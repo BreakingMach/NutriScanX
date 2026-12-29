@@ -1,4 +1,4 @@
-import os, base64, re, asyncio
+import os, base64, re, asyncio, json, logging
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, create_model, Field
 from fastapi import HTTPException
@@ -163,6 +163,37 @@ class Scene(Strict):
     foods: list[Detection] = Field(max_length=15)
 
 
+def gemini_transport_schema():
+    # Gemini rejects the full constraint graph for 22 nullable nutrients,
+    # both meal and label branches and up to 15 foods. The compact transport
+    # shape avoids that grammar limit; the complete schema remains enforced
+    # by Pydantic after parsing, and is also supplied in the trusted prompt.
+    return {
+        "type": "object",
+        "properties": {
+            "status": {"type": "string", "enum": ["food", "blurry", "nonfood", "unreadable", "rejected"]},
+            "foods": {"type": "array", "items": {"type": "object", "additionalProperties": True}},
+        },
+        "required": ["status", "foods"],
+        "additionalProperties": False,
+    }
+
+
+def require_provider_success(response, provider):
+    if response.is_success:
+        return
+    status = response.status_code
+    logging.getLogger("uvicorn.error").warning("%s inference HTTP %s", provider, status)
+    detail = {
+        400: "The AI provider rejected the analysis request.",
+        401: "The configured provider key is invalid or unauthorized.",
+        403: "The configured provider key is invalid or unauthorized.",
+        404: "The configured AI model is not available for this key.",
+        429: "The AI provider quota or rate limit was reached. Try again later.",
+    }.get(status, "The AI provider is temporarily unavailable. Try again later.")
+    raise HTTPException(429 if status == 429 else 502, detail)
+
+
 class Vision:
     def __init__(self, client):
         self.client = client
@@ -198,7 +229,7 @@ class Vision:
         if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,79}", name):
             raise HTTPException(503, "Invalid model configuration.")
         if self.google:
-            parts = [{"text": prompt}]
+            parts = [{"text": prompt + "\nReturn an object matching this complete validation schema. Include every required key; use null for unknown numeric values.\n" + json.dumps(schema, separators=(",", ":"))}]
             if data:
                 parts.append({"inlineData": {"mimeType": "image/jpeg", "data": data}})
             res = await self.client.post(
@@ -211,11 +242,11 @@ class Vision:
                     "generationConfig": {
                         "maxOutputTokens": 8192,
                         "responseMimeType": "application/json",
-                        "responseJsonSchema": schema,
+                        "responseJsonSchema": gemini_transport_schema() if model is Scene else {"type": "object"},
                     },
                 },
             )
-            res.raise_for_status()
+            require_provider_success(res, "Gemini")
             raw = res.json()["candidates"][0]["content"]["parts"][-1]["text"]
         else:
             parts = [{"type": "input_text", "text": prompt}]
@@ -246,7 +277,7 @@ class Vision:
                     },
                 },
             )
-            res.raise_for_status()
+            require_provider_success(res, "OpenAI")
             raw = next(
                 (
                     c["text"]

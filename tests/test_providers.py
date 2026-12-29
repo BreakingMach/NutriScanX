@@ -97,7 +97,11 @@ def test_gemini_label(monkeypatch):
     def handler(request):
         body = json.loads(request.content)
         assert body["systemInstruction"]["parts"][0]["text"] == providers.SYSTEM_PROMPT
-        assert body["generationConfig"]["responseJsonSchema"]["type"] == "object"
+        compact = body["generationConfig"]["responseJsonSchema"]
+        assert compact["type"] == "object"
+        assert compact["properties"]["foods"]["items"]["type"] == "object"
+        assert "$defs" not in compact
+        assert "complete validation schema" in body["contents"][0]["parts"][0]["text"]
         assert request.headers["x-goog-api-key"] == "dummy"
         label = {"basis_grams": 25, "printed": nutrients(calories=50, protein=2)}
         return httpx.Response(
@@ -202,3 +206,11 @@ def test_invalid_model_never_sends_request(monkeypatch):
     with pytest.raises(HTTPException) as error:
         run(lambda _: pytest.fail("unexpected network call"))
     assert error.value.status_code == 503
+
+
+def test_gemini_provider_error_is_sanitized(monkeypatch):
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    with pytest.raises(HTTPException) as error:
+        run(lambda _: httpx.Response(400, json={"error": {"message": "test-only-sentinel"}}))
+    assert error.value.status_code == 502
+    assert "test-only-sentinel" not in error.value.detail

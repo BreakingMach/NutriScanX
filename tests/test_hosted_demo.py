@@ -48,3 +48,20 @@ def test_hosted_demo_fails_closed_without_code(monkeypatch, tmp_path):
         headers = {"Authorization": "Bearer " + str(uuid4())}
         assert client.get("/api/sample", headers=headers).status_code == 200
         assert client.get("/api/scan-access", headers=headers).status_code == 503
+
+
+def test_short_scan_code_requires_explicit_opt_in(monkeypatch, tmp_path):
+    monkeypatch.setenv("NUTRILENS_ENV", "production")
+    monkeypatch.setenv("NUTRISCAN_HOSTED_DEMO", "1")
+    monkeypatch.setenv("NUTRISCAN_SCAN_CODE", "test42")
+    monkeypatch.setenv("AI_PROVIDER", "gemini")
+    monkeypatch.setenv("GEMINI_API_KEY", "test-only-sentinel")
+    monkeypatch.delenv("NUTRISCAN_ALLOW_SHORT_CODE", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    monkeypatch.setenv("SQLITE_PATH", str(tmp_path / "demo.sqlite3"))
+    headers = {"Authorization": "Bearer " + str(uuid4()), "X-Nutriscan-Access": "test42"}
+    with TestClient(app) as client:
+        assert client.get("/api/scan-access", headers=headers).status_code == 503
+        monkeypatch.setenv("NUTRISCAN_ALLOW_SHORT_CODE", "1")
+        assert client.get("/api/scan-access", headers=headers).status_code == 200
+        assert client.get("/api/scan-access", headers={**headers, "X-Nutriscan-Access":"wrong"}).status_code == 403
