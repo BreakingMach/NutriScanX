@@ -3,3 +3,18 @@
 !backend/
 !backend/*.py
 !backend/schema.sql
+!package.json
+!package-lock.json
+!index.html
+!tsconfig.json
+!vite.config.ts
+!src/
+!src/**
+!public/
+!public/**
+# Never send local credential files to the Docker context.
+**/.env*
+**/*.env*
+**/api.txt
+**/*.key
+**/*.pem

@@ -1,22 +1,29 @@
 services:
   - type: web
-    name: nutrilens-api
+    name: nutriscanx
     runtime: docker
+    plan: free
     dockerfilePath: ./Dockerfile
     healthCheckPath: /api/health
     autoDeployTrigger: checksPass
     envVars:
       - key: NUTRILENS_ENV
         value: production
-      - key: NUTRILENS_GATEWAY_SECRET
-        sync: false
+      - key: NUTRISCAN_HOSTED_DEMO
+        value: "1"
+      - key: NUTRISCAN_SCAN_CODE
+        generateValue: true
       - key: AI_PROVIDER
         value: gemini
       - key: GEMINI_API_KEY
         sync: false
       - key: USDA_API_KEY
         sync: false
-      - key: DATABASE_URL
-        sync: false
-      - key: FRONTEND_ORIGIN
-        sync: false
+      - key: AI_PER_MINUTE
+        value: "3"
+      - key: AI_PER_DAY
+        value: "10"
+      - key: AI_GLOBAL_DAILY
+        value: "20"
+      - key: AI_CONCURRENCY
+        value: "2"

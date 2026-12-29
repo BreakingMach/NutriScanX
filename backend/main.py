@@ -3,6 +3,8 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from io import BytesIO
+from pathlib import Path
+from fastapi.staticfiles import StaticFiles
 import httpx
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -14,7 +16,7 @@ from PIL import Image, ImageOps
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from .security import identity, configure, client_ip
+from .security import identity, configure, client_ip, hosted_demo, scan_configured, require_scan_access
 configure()
 from .limits import Limits, ProviderTransport
 from . import providers
@@ -68,6 +70,10 @@ async def guard(request: Request, call_next):
         response = JSONResponse({"detail": "Service unavailable. Please retry."}, status_code=500)
     response.headers["Cache-Control"] = "no-store"
     response.headers["X-Content-Type-Options"] = "nosniff"
+    if hosted_demo():
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; connect-src 'self'; img-src 'self' blob: data:; font-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
     return response
 
 
@@ -102,6 +108,7 @@ def compress(data, mime):
 
 
 async def infer(request, owner, image=None, label=False, name=None):
+    require_scan_access(request)
     state = request.app.state
     if state.inferences.locked():
         state.limits.count("busy")
@@ -123,6 +130,17 @@ async def health():
     return {"status": "ok"}
 
 
+@app.get("/api/config")
+async def config():
+    return {"protected_scans": hosted_demo(), "scan_configured": not hosted_demo() or scan_configured()}
+
+
+@app.get("/api/scan-access")
+async def check_scan_access(request: Request, owner: str = Depends(authenticated)):
+    require_scan_access(request)
+    return {"status": "ok"}
+
+
 @app.get("/api/sample")
 async def sample(owner: str = Depends(authenticated)):
     return Meal.new(example(), sample=True).public()
@@ -130,6 +148,7 @@ async def sample(owner: str = Depends(authenticated)):
 
 @app.post("/api/analyze")
 async def analyze(request: Request, owner: str = Depends(authenticated)):
+    require_scan_access(request)
     if request.headers.get("content-type", "").split(";")[0].strip().lower() != "multipart/form-data":
         raise HTTPException(415, "Submit a multipart photo.")
     try:
@@ -217,3 +236,9 @@ def delete(request: Request, meal_id: str, owner: str = Depends(authenticated)):
 @app.get("/api/meals/{meal_id}/nutrition")
 def nutrition(request: Request, meal_id: str, owner: str = Depends(authenticated)):
     return request.app.state.store.get(owner, meal_id).public()
+
+
+# Same-origin production frontend. Leaving it unmounted keeps local API-only development intact.
+FRONTEND_DIST = Path(__file__).resolve().parent.parent / "dist"
+if FRONTEND_DIST.is_dir():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")

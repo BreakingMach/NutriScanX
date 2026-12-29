@@ -17,11 +17,33 @@ SETTINGS = {
     "OPENAI_MODEL", "AI_PROVIDER", "DATABASE_URL", "SQLITE_PATH", "IFCT_FILE",
     "FRONTEND_ORIGIN", "AI_PER_MINUTE", "AI_PER_DAY", "AI_GLOBAL_DAILY",
     "AI_CONCURRENCY", "NUTRILENS_GATEWAY_SECRET", "NUTRILENS_ENV",
+    "NUTRISCAN_HOSTED_DEMO", "NUTRISCAN_SCAN_CODE",
 }
 
 
 def hosted():
     return bool(os.getenv("RENDER")) or os.getenv("NUTRILENS_ENV", "local") != "local"
+
+
+def hosted_demo():
+    return hosted() and os.getenv("NUTRISCAN_HOSTED_DEMO") == "1"
+
+
+def scan_configured():
+    provider = os.getenv("AI_PROVIDER", "gemini")
+    key_name = {"gemini": "GEMINI_API_KEY", "openai": "OPENAI_API_KEY"}.get(provider)
+    return (len(os.getenv("NUTRISCAN_SCAN_CODE", "")) >= 32 and bool(key_name and os.getenv(key_name)))
+
+
+def require_scan_access(request: Request):
+    if not hosted_demo():
+        return
+    if not scan_configured():
+        raise HTTPException(503, "Real scans are not configured yet. Explore the sample meal.")
+    code = os.environ["NUTRISCAN_SCAN_CODE"]
+    supplied = request.headers.getlist("x-nutriscan-access")
+    if len(supplied) != 1 or len(supplied[0]) > 256 or not hmac.compare_digest(code.encode(), supplied[0].encode()):
+        raise HTTPException(403, "Enter the scan access code to analyze new foods.")
 
 
 def configure():
@@ -55,7 +77,7 @@ def client_ip(request: Request):
 
 async def identity(request: Request):
     """Only an authenticated upstream may assert a hosted user identity."""
-    if hosted() or os.getenv("NUTRILENS_GATEWAY_SECRET"):
+    if not hosted_demo() and (hosted() or os.getenv("NUTRILENS_GATEWAY_SECRET")):
         names = request.headers.getlist("x-nutrilens-user")
         if (not gateway_ok(request) or len(names) != 1 or
                 not re.fullmatch(r"[a-zA-Z0-9_.@-]{1,128}", names[0])):
@@ -63,7 +85,7 @@ async def identity(request: Request):
         client_ip(request)
         return hashlib.sha256(b"gateway:" + names[0].encode()).hexdigest()
 
-    if client_ip(request) not in LOCAL:
+    if not hosted_demo() and client_ip(request) not in LOCAL:
         raise HTTPException(403, "Local development access only.")
     headers = request.headers.getlist("authorization")
     try:

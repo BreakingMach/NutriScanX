@@ -31,6 +31,7 @@ import {
 import { Button } from "./components/ui/button";
 import {
   api,
+  setScanAccess,
   display as fmt,
   unit,
   title,
@@ -156,10 +157,19 @@ function Details({ item: i }: { item: Food }) {
 function App() {
   const [mode, chooseMode] = useState<"label" | "meal">("meal");
   const camera = useRef<HTMLInputElement>(null);
+  const [protectedScans, protect] = useState(false);
+  const [unlocked, unlock] = useState(false);
+  const [scanConfigured, scanConfig] = useState(true);
+  const pendingScan = useRef(false);
   const [paused, pause] = useState(() => localStorage.pauseMotion === "true");
   const start = (kind: "meal" | "label", file?: File) => {
     drop(file);
     chooseMode(kind);
+    if (protectedScans && !unlocked) {
+      pendingScan.current = true;
+      open("access");
+      return;
+    }
     show(true);
   };
   const [dropped, drop] = useState<File>();
@@ -179,6 +189,11 @@ function App() {
       .catch((e) => fail(e.message));
   };
   useEffect(load, []);
+  useEffect(() => {
+    api<{ protected_scans: boolean; scan_configured: boolean }>("config")
+      .then((c) => { protect(c.protected_scans); scanConfig(c.scan_configured); })
+      .catch(() => {});
+  }, []);
   useEffect(() => {
     document.documentElement.classList.toggle("dark", dark);
     localStorage.theme = dark ? "dark" : "light";
@@ -264,6 +279,12 @@ function App() {
               </button>
             </div>
             <div className="actions">
+              {protectedScans && (
+                <Button variant="outline" onClick={() => {
+                  if (unlocked) { setScanAccess(""); unlock(false); }
+                  else { pendingScan.current = false; open("access"); }
+                }}>{unlocked ? "Lock scans" : "Unlock scans"}</Button>
+              )}
               <button
                 aria-label="Toggle dark mode"
                 onClick={() => toggle(!dark)}
@@ -340,6 +361,7 @@ function App() {
                   </h1>
                   <p>
                     Snap a photo to estimate calories, macros and nutrients.
+                    {protectedScans && !unlocked && " Explore the free sample; unlock real scans with an access code."}
                   </p>
                 </div>
               ) : (
@@ -623,6 +645,7 @@ function App() {
                 photo: "Meal photo",
                 food: i ? "Review food" : "Add food",
                 estimate: "About this estimate",
+                access: "Unlock real scans",
               } as Record<string, string>
             )[modal]
           }
@@ -630,6 +653,25 @@ function App() {
         >
           {warning}
           {modal === "photo" && <img src={src} alt="Meal preview" />}
+          {modal === "access" && (
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              const data = new FormData(event.currentTarget);
+              const code = String(data.get("code") || "");
+              run(async () => {
+                setScanAccess(code);
+                try { await api("scan-access"); }
+                catch (error) { setScanAccess(""); unlock(false); throw error; }
+                unlock(true);
+                close();
+                if (pendingScan.current) { pendingScan.current = false; show(true); }
+              });
+            }}>
+              <p>{scanConfigured ? "The sample meal is free to explore. A private access code is required to use the hosted Gemini API." : "The owner has not configured real scans yet. The sample meal is still available."}</p>
+              <label>Scan access code<input name="code" type="password" autoComplete="off" required maxLength={256} disabled={!scanConfigured} /></label>
+              <Button disabled={busy || !scanConfigured}>Unlock</Button>
+            </form>
+          )}
           {modal === "export" && (
             <div className="grid gap-3">
               <Button

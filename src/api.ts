@@ -20,6 +20,10 @@ export type Meal = {
   low: Values;
   high: Values;
 };
+let scanAccess = "";
+export function setScanAccess(code: string) {
+  scanAccess = code;
+}
 export async function api<T = Meal>(
   path: string,
   method = "GET",
@@ -33,6 +37,7 @@ export async function api<T = Meal>(
       method,
       headers: {
         Authorization: "Bearer " + token,
+        ...(scanAccess && !import.meta.env.VITE_API_URL ? { "X-Nutriscan-Access": scanAccess } : {}),
         ...(form ? {} : { "Content-Type": "application/json" }),
       },
       body: form ? body : JSON.stringify(body),
