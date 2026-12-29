@@ -243,7 +243,7 @@ function App() {
                 <ScanLine />
                 <Leaf />
               </span>
-              NutriLens
+              NutriScanX
             </a>
             <div className="links">
               <button

@@ -29,3 +29,6 @@ secrets/
 coverage/
 .coverage
 private/
+
+# Local provider credential files
+backend/api.txt

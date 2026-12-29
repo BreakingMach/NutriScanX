@@ -181,7 +181,7 @@ function UploadContent({
       </button>
       {error && <p role="alert">{error}</p>}
       <small>
-        Photos are sent to the configured AI provider. NutriLens saves results
+        Photos are sent to the configured AI provider. NutriScanX saves results
         only.
       </small>
       <button

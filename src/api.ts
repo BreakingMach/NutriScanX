@@ -138,7 +138,7 @@ export function download(meal: Meal) {
   a.href = URL.createObjectURL(
     new Blob(["\ufeff" + csv(meal)], { type: "text/csv;charset=utf-8" }),
   );
-  a.download = "NutriLens.csv";
+  a.download = "NutriScanX.csv";
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
 }

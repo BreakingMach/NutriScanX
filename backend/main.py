@@ -41,7 +41,7 @@ async def lifespan(app):
         await run_in_threadpool(app.state.store.close)
 
 
-app = FastAPI(title="NutriLens", lifespan=lifespan)
+app = FastAPI(title="NutriScanX", lifespan=lifespan)
 
 
 async def authenticated(request: Request, owner: str = Depends(identity)):
