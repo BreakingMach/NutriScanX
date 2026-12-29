@@ -51,7 +51,7 @@ def test_nutrition_requires_ownership(browser):
 def test_rejected_image_never_enters_history(browser, monkeypatch):
     owner = identity()
 
-    async def reject(label, image):
+    async def reject(label, image, retry_admission=None):
         assert image and b"UNTRUSTED_METADATA" not in image
         assert b"test-only-sentinel" not in image
         assert "test-only-sentinel" not in providers.image_prompt(label)
