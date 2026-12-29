@@ -1,6 +1,49 @@
 # NutriScanX
 
-Photograph a meal or a packaged food label, review the detected foods and adjust serving weights. NutriScanX calculates estimated nutrient totals and shows the reference used for each food. The built-in chicken and rice example uses illustrative inputs and an AI-generated photo. No API keys are needed to edit its portions, inspect the calculations, export a report or save those edits to history.
+**AI-powered meal and nutrition-label analysis with traceable nutrient estimates.**
+
+[![Live demo](https://img.shields.io/badge/Live-demo-218838?style=flat-square)](https://nutriscanx.onrender.com/) [![FastAPI](https://img.shields.io/badge/API-FastAPI-009688?style=flat-square)](https://fastapi.tiangolo.com/) [![React](https://img.shields.io/badge/UI-React-61DAFB?style=flat-square)](https://react.dev/) [![Gemini](https://img.shields.io/badge/Vision-Gemini-4285F4?style=flat-square)](https://ai.google.dev/)
+
+NutriScanX turns a meal photograph or packaged food label into an editable nutrition report. Gemini identifies foods and estimates edible portions; USDA FoodData Central provides reference values when a match is accepted. Each item shows its source, and the dashboard recalculates totals after portion adjustments.
+
+## Try the live demo
+
+**[Open NutriScanX](https://nutriscanx.onrender.com/)** · [API health](https://nutriscanx.onrender.com/api/health)
+
+- Explore the built-in chicken-and-rice example without an API key or an access code. The sample photo is AI-generated and the sample values are illustrative.
+- Adjust portions, review macro- and micronutrient estimates, and export or print the report.
+- Use **Unlock scans** with the private scan access code from the service owner to analyze a new photo or change a food name. No provider key is entered in the browser.
+
+This free Render deployment may take approximately a minute to wake after inactivity. Meal history is anonymous and ephemeral; the app is a demonstration, not a clinical nutrition tool.
+
+## Highlights
+
+| Feature | Implementation |
+|---|---|
+| Meal recognition | Gemini vision (or optional OpenAI provider) |
+| Nutrition label mode | OCR of the printed serving and nutrient values |
+| Reference lookup | USDA FoodData Central; optional authorized IFCT data for Indian foods |
+| Transparent uncertainty | Editable edible mass, low/high mass estimates and labeled AI fallback |
+| Reporting | Interactive nutrition dashboard, history, CSV export and browser print/PDF |
+| Deployment | Dockerized FastAPI + React on Render; server-only secrets and protected inference |
+
+### Analysis pipeline
+
+```mermaid
+flowchart LR
+    A[Meal or label photo] --> B[Validate and normalize image]
+    B --> C[Vision provider]
+    C --> D{Meal or label?}
+    D -->|Meal| E[FoodData Central or IFCT]
+    E -->|No accepted match| F[Labeled AI fallback]
+    D -->|Label| G[Scale OCR values]
+    E --> H[Editable portions]
+    F --> H
+    G --> H
+    H --> I[Nutrient totals and report]
+```
+
+Gemini and USDA connectivity were tested on the hosted service: a sample meal scan succeeded and returned USDA-backed rice and broccoli matches; foods without an accepted match were clearly identified as AI estimates. This smoke test is not an accuracy benchmark.
 
 ## Run locally
 
@@ -19,7 +62,7 @@ In a second terminal run `npm ci` and `npm run dev`. Open [localhost:5173](http:
 ## Configure a real scan
 
 1. Copy `.env.example` to `.env` (PowerShell: `Copy-Item .env.example .env`) and edit the root `.env` file. You may alternatively keep local provider credentials in `backend/api.env`; both paths are ignored by Git. If the same key is in both, the server prefers the existing process environment, then `backend/api.env`. Never commit provider keys or put them in a `VITE_` variable. Choose `AI_PROVIDER=openai` and set `OPENAI_API_KEY`, or choose `AI_PROVIDER=gemini` and set `GEMINI_API_KEY`. The default model IDs are in [.env.example](.env.example). Override them if your account requires a different vision model with JSON schema support.
-2. Add a [USDA FoodData Central API key](https://fdc.nal.usda.gov/api-guide/) as `USDA_API_KEY`. Restart FastAPI after changing settings. Never prefix secrets with `VITE_`.
+2. Optionally add your own [USDA FoodData Central API key](https://fdc.nal.usda.gov/api-guide/) as `USDA_API_KEY` for database-backed lookups. Without a key or an accepted match, the app uses a clearly labeled AI fallback. USDA's `DEMO_KEY` is suitable for initial testing only and has much lower rate limits than an individual key. Restart FastAPI after changing settings. Never prefix secrets with `VITE_`.
 3. Select **New scan**, choose the meal or label mode, then upload a still JPEG, PNG or WebP. Use photos up to 10 MiB and 24 megapixels with both sides at least 64 pixels. For labels, include the serving mass and nutrient column. Real scans and food name changes can incur provider fees.
 4. Inspect each source and any confirmation question. For a live check, scan plain cooked white rice, inspect the returned FDC ID against the USDA entry and double the serving weight. Known values should double within display rounding. An AI fallback does not verify a successful USDA lookup. Check the server's key and query match if this happens.
 5. Use **Export** for CSV or select the PDF destination in the browser's print dialog.
@@ -53,7 +96,7 @@ SQLite defaults to `~/.nutrilens.sqlite3`. Override with `SQLITE_PATH` or supply
 
 ## Hosted public demo with protected scanning
 
-The free Render Docker service builds the frontend and serves it from the same origin as FastAPI. `NUTRISCAN_HOSTED_DEMO=1` allows anyone to explore the illustrative meal, edit portions and export the result. A server-generated `NUTRISCAN_SCAN_CODE` (at least 32 characters by default) is required for new photo or food-name inference. Only if the service owner explicitly accepts the higher quota-use risk may `NUTRISCAN_ALLOW_SHORT_CODE=1` permit a code of 6 or more characters. Enter that code using **Unlock scans** in the browser; it is held only in memory until reload or lock. Do not share the Gemini key itself. Set the rotated `GEMINI_API_KEY` in Render's Environment panel; optionally set `USDA_API_KEY`. No credentials are included in the frontend bundle. Without the server-side key and access code configured, real scans fail closed. Rate limits are process-local, so also enforce spending limits on the provider account. The free instance sleeps after inactivity; SQLite meal history is ephemeral and may disappear after restarts. Use persistent PostgreSQL if retaining history is required.
+The free Render Docker service builds the frontend and serves it from the same origin as FastAPI. `NUTRISCAN_HOSTED_DEMO=1` allows anyone to explore the illustrative meal, edit portions and export the result. A server-generated `NUTRISCAN_SCAN_CODE` (at least 32 characters by default) is required for new photo or food-name inference. Only if the service owner explicitly accepts the higher quota-use risk may `NUTRISCAN_ALLOW_SHORT_CODE=1` permit a code of 6 or more characters. Enter that code using **Unlock scans** in the browser; it is held only in memory until reload or lock. Do not share the Gemini key itself. Set `GEMINI_API_KEY` in Render's Environment panel; optionally set `USDA_API_KEY`. The live demo currently supports Gemini and USDA lookups, with AI estimates for unavailable food matches. Use a dedicated USDA key for regular usage instead of the limited demo key. No credentials are included in the frontend bundle. Without the server-side key and access code configured, real scans fail closed. The supplied Render blueprint allows 3 inference operations per minute and 10 per day per IP address and browser identity, subject to a global 20-per-day limit, with concurrency limited to 2. Rate limits are process-local and can reset on restart, so also enforce spending limits on the provider account. The free instance sleeps after inactivity; SQLite meal history is ephemeral and may disappear after restarts. Use persistent PostgreSQL if retaining history is required.
 
 ## Test and deploy
 
@@ -65,4 +108,4 @@ Run `python -m pytest -q`, `npm test` and `npm run build`. CI also tests a Postg
 2. If you instead deploy the old split frontend and backend architecture with `NUTRISCAN_HOSTED_DEMO=0`, production data endpoints intentionally require an authenticated server-side gateway. Deploy a gateway that authenticates users and injects the verified identity, client IP, and server-only `NUTRILENS_GATEWAY_SECRET` headers. Use the gateway origin as `VITE_API_URL` (no trailing slash or `/api`) when deploying the Vite frontend to [Vercel](https://vercel.com/docs/project-configuration/vercel-json). A direct public Render API URL will return 401 for protected endpoints. Never place the gateway secret or provider keys in frontend variables.
 3. Check the deployed health endpoint, test a scan, refresh history, then delete the test meal. Verify database backups, configure a deletion schedule and enforce provider spending caps before public access.
 
-Local browser tokens provide anonymous history, with no account recovery. Hosted gateway mode fails closed unless an authenticated server-side gateway provides trusted identity. The optional same-origin hosted demo uses anonymous browser UUIDs for sample/history ownership and checks the private scan code before any provider inference. The gateway itself is not bundled with this repository; configure it before publishing a working public deployment. Rate limits are per process and client IP (120 requests and 10 inference operations per minute). Use a shared edge limiter, upstream body limits and trusted proxy settings before scaling. Keep request timeouts above the 80-second analysis budget. A 422 indicates invalid input or an unclear image, 429 signals throttling, 503 can indicate missing credentials, and 502 or 504 can signal provider failure.
+Local browser tokens provide anonymous history, with no account recovery. Hosted gateway mode fails closed unless an authenticated server-side gateway provides trusted identity. The optional same-origin hosted demo uses anonymous browser UUIDs for sample/history ownership and checks the private scan code before any provider inference. The gateway itself is not bundled with this repository; configure it before publishing a working public deployment. Rate limits are per process and client identity/IP; see the blueprint for the hosted demo limits above. Use a shared edge limiter, upstream body limits and trusted proxy settings before scaling. Keep request timeouts above the 80-second analysis budget. A 422 indicates invalid input or an unclear image, 429 signals throttling, 503 can indicate missing credentials, and 502 or 504 can signal provider failure.
